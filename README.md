@@ -89,13 +89,3 @@ The Streamlit app should load the model relative to its own file location and in
 ## Experiment tracking
 
 The training process is configured to use MLflow. For local execution, a SQLite tracking URI such as `sqlite:///mlflow.db` can be used. Avoid committing the MLflow database or credentials to the repository.
-
-## Important checks before submission
-
-1. Confirm the dataset file is named exactly `data/tourism.csv`.
-2. Confirm all three scripts run successfully from the repository root.
-3. Confirm the training script saves the model to `deployment/wellness_purchase_model.joblib`.
-4. Confirm the Streamlit app loads that exact model file.
-5. Run the GitHub Actions workflow and verify that it completes successfully.
-6. Add the public GitHub repository and deployed Streamlit URL to the submitted notebook.
-7. Do not commit personal access tokens, API keys, or other secrets.
