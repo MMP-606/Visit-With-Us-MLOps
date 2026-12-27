@@ -1,4 +1,5 @@
 {
+    "model": "RandomForestClassifier",
     "best_parameters": {
         "classifier__max_depth": null,
         "classifier__min_samples_leaf": 2,
