@@ -33,11 +33,14 @@ def train_and_evaluate(artifact_dir, model_path, tracking_uri):
     model_path = Path(model_path)
 
     # --------------------------------------------------------
-    # Load train and test datasets
+    # 1. LOAD TRAIN AND TEST DATA
     # --------------------------------------------------------
 
     train = pd.read_csv(artifact_dir / "train.csv")
     test = pd.read_csv(artifact_dir / "test.csv")
+
+    if TARGET not in train.columns or TARGET not in test.columns:
+        raise ValueError(f"Target column '{TARGET}' is missing.")
 
     X_train = train.drop(columns=[TARGET])
     y_train = train[TARGET]
@@ -45,8 +48,14 @@ def train_and_evaluate(artifact_dir, model_path, tracking_uri):
     X_test = test.drop(columns=[TARGET])
     y_test = test[TARGET]
 
+    if y_train.nunique() < 2:
+        raise ValueError("Training data must contain both target classes.")
+
+    print("Training shape:", train.shape)
+    print("Testing shape:", test.shape)
+
     # --------------------------------------------------------
-    # Identify numerical and categorical features
+    # 2. IDENTIFY FEATURE TYPES
     # --------------------------------------------------------
 
     numeric_features = X_train.select_dtypes(
@@ -57,8 +66,11 @@ def train_and_evaluate(artifact_dir, model_path, tracking_uri):
         include=["object", "category", "bool"]
     ).columns.tolist()
 
+    print("\nNumerical Features:", numeric_features)
+    print("Categorical Features:", categorical_features)
+
     # --------------------------------------------------------
-    # Numerical preprocessing
+    # 3. NUMERICAL PREPROCESSING
     # --------------------------------------------------------
 
     numeric_pipeline = Pipeline([
@@ -67,18 +79,16 @@ def train_and_evaluate(artifact_dir, model_path, tracking_uri):
     ])
 
     # --------------------------------------------------------
-    # Categorical preprocessing
+    # 4. CATEGORICAL PREPROCESSING
     # --------------------------------------------------------
 
     categorical_pipeline = Pipeline([
         ("imputer", SimpleImputer(strategy="most_frequent")),
-        ("encoder", OneHotEncoder(
-            handle_unknown="ignore"
-        ))
+        ("encoder", OneHotEncoder(handle_unknown="ignore"))
     ])
 
     # --------------------------------------------------------
-    # Combine preprocessing
+    # 5. COMBINE PREPROCESSING
     # --------------------------------------------------------
 
     preprocessor = ColumnTransformer([
@@ -87,7 +97,7 @@ def train_and_evaluate(artifact_dir, model_path, tracking_uri):
     ])
 
     # --------------------------------------------------------
-    # Random Forest model
+    # 6. RANDOM FOREST CLASSIFIER
     # --------------------------------------------------------
 
     pipeline = Pipeline([
@@ -100,7 +110,7 @@ def train_and_evaluate(artifact_dir, model_path, tracking_uri):
     ])
 
     # --------------------------------------------------------
-    # Hyperparameter tuning
+    # 7. HYPERPARAMETER TUNING
     # --------------------------------------------------------
 
     param_grid = {
@@ -127,7 +137,7 @@ def train_and_evaluate(artifact_dir, model_path, tracking_uri):
     )
 
     # --------------------------------------------------------
-    # MLflow database-backed experiment tracking
+    # 8. MLFLOW EXPERIMENT TRACKING
     # --------------------------------------------------------
 
     mlflow.set_tracking_uri(tracking_uri)
@@ -138,48 +148,57 @@ def train_and_evaluate(artifact_dir, model_path, tracking_uri):
 
     with mlflow.start_run(
         run_name="RandomForest-GridSearch"
-    ):
+    ) as run:
 
         # Train model
+        print("\nStarting Hyperparameter Tuning...")
+
         search.fit(X_train, y_train)
 
         best_model = search.best_estimator_
 
-        # Predictions
+        # ----------------------------------------------------
+        # 9. MODEL PREDICTION
+        # ----------------------------------------------------
+
         y_pred = best_model.predict(X_test)
 
         y_prob = best_model.predict_proba(X_test)[:, 1]
 
         # ----------------------------------------------------
-        # Evaluation metrics
+        # 10. EVALUATION METRICS
         # ----------------------------------------------------
 
         metrics = {
             "accuracy": float(
                 accuracy_score(y_test, y_pred)
             ),
+
             "precision": float(
                 precision_score(
                     y_test, y_pred, zero_division=0
                 )
             ),
+
             "recall": float(
                 recall_score(
                     y_test, y_pred, zero_division=0
                 )
             ),
+
             "f1_score": float(
                 f1_score(
                     y_test, y_pred, zero_division=0
                 )
             ),
+
             "roc_auc": float(
                 roc_auc_score(y_test, y_prob)
             )
         }
 
         # ----------------------------------------------------
-        # Log parameters and metrics to MLflow
+        # 11. LOG PARAMETERS AND METRICS
         # ----------------------------------------------------
 
         mlflow.log_params({
@@ -188,11 +207,13 @@ def train_and_evaluate(artifact_dir, model_path, tracking_uri):
         })
 
         mlflow.log_param(
-            "model_type", "RandomForestClassifier"
+            "model_type",
+            "RandomForestClassifier"
         )
 
         mlflow.log_param(
-            "cross_validation", "StratifiedKFold-3"
+            "cross_validation",
+            "StratifiedKFold-3"
         )
 
         mlflow.log_metric(
@@ -203,7 +224,7 @@ def train_and_evaluate(artifact_dir, model_path, tracking_uri):
         mlflow.log_metrics(metrics)
 
         # ----------------------------------------------------
-        # Save trained model
+        # 12. SAVE TRAINED MODEL
         # ----------------------------------------------------
 
         model_path.parent.mkdir(
@@ -213,14 +234,24 @@ def train_and_evaluate(artifact_dir, model_path, tracking_uri):
 
         joblib.dump(best_model, model_path)
 
-        # Log model artifact
         mlflow.log_artifact(str(model_path))
 
-        # Save experiment results
+        # ----------------------------------------------------
+        # 13. SAVE EXPERIMENT RESULTS
+        # ----------------------------------------------------
+
         results = {
-            "best_parameters": search.best_params_,
+            "model": "RandomForestClassifier",
+
+            "best_parameters": {
+                k: (None if v is None else v)
+                for k, v in search.best_params_.items()
+            },
+
             "best_cv_f1": float(search.best_score_),
+
             "test_metrics": metrics,
+
             "classification_report": classification_report(
                 y_test,
                 y_pred,
@@ -229,24 +260,32 @@ def train_and_evaluate(artifact_dir, model_path, tracking_uri):
             )
         }
 
-        results_path = artifact_dir / "experiment_results.json"
+        results_path = (
+            artifact_dir / "experiment_results.json"
+        )
 
         with open(results_path, "w") as f:
             json.dump(results, f, indent=4)
 
         mlflow.log_artifact(str(results_path))
 
+        run_id = run.info.run_id
+
         # ----------------------------------------------------
-        # Display results
+        # 14. DISPLAY RESULTS
         # ----------------------------------------------------
 
-        print("\\nBest Parameters:")
+        print("\nBest Parameters:")
         print(search.best_params_)
 
-        print("\\nTest Evaluation Metrics:")
+        print("\nBest Cross-Validation F1 Score:")
+        print(search.best_score_)
+
+        print("\nTest Evaluation Metrics:")
         print(json.dumps(metrics, indent=4))
 
-        print("\\nClassification Report:")
+        print("\nClassification Report:")
+
         print(
             classification_report(
                 y_test,
@@ -255,10 +294,14 @@ def train_and_evaluate(artifact_dir, model_path, tracking_uri):
             )
         )
 
-        print("\\nMLflow Run ID:", mlflow.active_run().info.run_id)
+        print("\nMLflow Run ID:", run_id)
 
     return best_model, metrics, search.best_params_, y_test, y_pred
 
+
+# ============================================================
+# 15. EXECUTION FROM COMMAND LINE
+# ============================================================
 
 if __name__ == "__main__":
 
